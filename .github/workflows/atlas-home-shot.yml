@@ -18,6 +18,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
+      # gh reads the repository from the checkout; without one it refuses to touch a release ("not a git repository")
+      - uses: actions/checkout@v4
       - name: Download the built artifact
         shell: pwsh
         env:
@@ -200,10 +202,11 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set +e
-          gh release view home-shots >/dev/null 2>&1 || gh release create home-shots --title "Home shots" --notes "The Home page and the shared folder's page, as the program shows them." --latest=false
+          gh release view home-shots -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create home-shots -R "$GITHUB_REPOSITORY" --title "Home shots" --notes "The Home page and the shared folder's page, as the program shows them." --latest=false
           for f in shots/*.png; do
-            if [ -f "$f" ]; then gh release upload home-shots "$f" --clobber; fi
+            if [ -f "$f" ]; then gh release upload home-shots "$f" -R "$GITHUB_REPOSITORY" --clobber; fi
           done
-          gh release view home-shots --json assets --jq '.assets[].name'
+          gh release view home-shots -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
