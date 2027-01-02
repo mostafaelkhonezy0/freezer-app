@@ -1,0 +1,212 @@
+name: Atlas home shot
+
+# Opens one finished Atlas build and photographs the Home page (This PC) in English and in Arabic. Nothing else: it is the fast
+# picture of a single page, where the full atlas-shots sweep spends half an hour on every settings page.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run id of a finished Atlas release run (artifact atlas-release)"
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  home:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      # gh reads the repository from the checkout; without one it refuses to touch a release ("not a git repository")
+      - uses: actions/checkout@v4
+      - name: Download the built artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh run download $env:RUN_ID -R $env:REPO -n atlas-release -D dist
+          Expand-Archive dist/Freezer-win-Portable.zip -DestinationPath app -Force
+          Get-ChildItem app | Select-Object Name, Length | Format-Table
+
+      - name: The Home page, in English and in Arabic
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          New-Item -ItemType Directory -Force shots | Out-Null
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          [StructLayout(LayoutKind.Sequential)]
+          public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+          public class W {
+            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+          }
+          "@
+          function Shot($hwnd, $name) {
+            $r = New-Object RECT
+            [W]::GetWindowRect($hwnd, [ref]$r) | Out-Null
+            $w = $r.Right - $r.Left; $hh = $r.Bottom - $r.Top
+            if ($w -le 0 -or $hh -le 0) { return }
+            $bmp = New-Object System.Drawing.Bitmap($w, $hh)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $dc = $g.GetHdc()
+            $ok = [W]::PrintWindow($hwnd, $dc, 2)
+            $g.ReleaseHdc($dc); $g.Dispose()
+            $bmp.Save("shots\$name.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            Write-Host "$name ok=$ok ${w}x${hh}"
+          }
+          # a couple of the person's own folders, so the page has something real to show beside the drives
+          foreach ($d in @("C:\Users\runneradmin\Documents","C:\Users\runneradmin\Downloads","C:\Users\runneradmin\Pictures")) {
+            New-Item -ItemType Directory -Force $d | Out-Null
+          }
+          $env:RUSTYFILES_RENDERER = "cpu"
+          $env:RUSTYFILES_CONFIG_DIR = "C:\rfcfg"
+          New-Item -ItemType Directory -Force "C:\rfcfg" | Out-Null
+          # Home is This PC. Two ways in, because the address that opens it is worth checking: a start with no folder at all, and
+          # the shell's Home parsing name. The page is the same; the shot says which one put it there.
+          $runs = @(
+            @{ lang = "en"; arg = "";                                  name = "24-home" },
+            @{ lang = "en"; arg = "::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}"; name = "25-home-address" },
+            @{ lang = "ar"; arg = "";                                  name = "26-home-ar" },
+            @{ lang = "en"; arg = "";                                  name = "27-home-light" }
+          )
+          foreach ($r in $runs) {
+            $theme = if ($r.name -like "*light*") { "light" } else { "dark" }
+            Set-Content "C:\rfcfg\settings.toml" ("theme = `"" + $theme + "`"`nlanguage = `"" + $r.lang + "`"") -Encoding utf8
+            Get-Process Freezer -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+            if ($r.arg -eq "") {
+              $h = Start-Process -FilePath "app\current\Freezer.exe" -PassThru
+            } else {
+              $h = Start-Process -FilePath "app\current\Freezer.exe" -ArgumentList $r.arg -PassThru
+            }
+            Start-Sleep -Seconds 20
+            $h.Refresh()
+            $hw = $h.MainWindowHandle
+            Write-Host "$($r.name) pid=$($h.Id) hwnd=$hw exited=$($h.HasExited)"
+            if ($hw -eq [IntPtr]::Zero) {
+              Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object Id, MainWindowTitle | Format-Table
+            } else {
+              [W]::ShowWindow($hw, 3) | Out-Null
+              [W]::SetForegroundWindow($hw) | Out-Null
+              Start-Sleep -Seconds 4
+              Shot $hw $r.name
+            }
+          }
+          Get-Process Freezer -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Get-ChildItem shots | Select-Object Name, Length | Format-Table
+
+      - name: The shared folder's page
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          New-Item -ItemType Directory -Force shots | Out-Null
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @"
+          using System;
+          using System.Collections.Generic;
+          using System.Runtime.InteropServices;
+          [StructLayout(LayoutKind.Sequential)]
+          public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+          public class S {
+            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, IntPtr e);
+            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            public delegate bool EnumProc(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+            public static List<IntPtr> Of(uint pid) {
+              var found = new List<IntPtr>();
+              EnumWindows((h, l) => {
+                uint p; GetWindowThreadProcessId(h, out p);
+                if (p == pid && IsWindowVisible(h)) found.Add(h);
+                return true;
+              }, IntPtr.Zero);
+              return found;
+            }
+          }
+          "@
+          function Shot($hwnd, $name) {
+            $r = New-Object RECT
+            [S]::GetWindowRect($hwnd, [ref]$r) | Out-Null
+            $w = $r.Right - $r.Left; $hh = $r.Bottom - $r.Top
+            if ($w -le 0 -or $hh -le 0) { return }
+            $bmp = New-Object System.Drawing.Bitmap($w, $hh)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $dc = $g.GetHdc()
+            $ok = [S]::PrintWindow($hwnd, $dc, 2)
+            $g.ReleaseHdc($dc); $g.Dispose()
+            $bmp.Save("shots\$name.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            Write-Host "$name ok=$ok ${w}x${hh}"
+          }
+          $env:RUSTYFILES_RENDERER = "cpu"
+          $env:RUSTYFILES_CONFIG_DIR = "C:\rfcfg"
+          New-Item -ItemType Directory -Force "C:\rfcfg" | Out-Null
+          # a folder and a code, so the page has something to show: the folder is the one the shot makes below
+          New-Item -ItemType Directory -Force "C:\share" | Out-Null
+          Set-Content "C:\rfcfg\settings.toml" ("theme = `"dark`"`nlanguage = `"en`"`nshare_root = `"C:\\share`"`nshare_code = `"7K4Q92XM3BZ8`"") -Encoding utf8
+          Get-Process Freezer -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          $p = Start-Process -FilePath "app\current\Freezer.exe" -ArgumentList "--settings=files/share" -PassThru
+          Start-Sleep -Seconds 20
+          $p.Refresh()
+          Write-Host "settings pid=$($p.Id) hwnd=$($p.MainWindowHandle) exited=$($p.HasExited)"
+          # the settings window is the one with a window: the short-lived process that hands the request over has none
+          $wins = [S]::Of([uint32]$p.Id)
+          Write-Host "windows: $($wins.Count)"
+          $hw = $p.MainWindowHandle
+          if ($hw -eq [IntPtr]::Zero -and $wins.Count -gt 0) { $hw = $wins[0] }
+          if ($hw -ne [IntPtr]::Zero) {
+            [S]::ShowWindow($hw, 3) | Out-Null
+            [S]::SetForegroundWindow($hw) | Out-Null
+            Start-Sleep -Seconds 4
+            Shot $hw "30-share-page"
+            # the "Cihaz ekle" row's button is the last one on the page: about 940 px from the window's left edge and 650 from its top
+            $r = New-Object RECT
+            [S]::GetWindowRect($hw, [ref]$r) | Out-Null
+            [S]::SetCursorPos(($r.Left + 940), ($r.Top + 650)) | Out-Null
+            Start-Sleep -Milliseconds 400
+            [S]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
+            [S]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
+            Start-Sleep -Seconds 4
+            Shot $hw "31-pairing"
+          } else {
+            Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object Id, MainWindowTitle | Format-Table
+          }
+          Get-Process Freezer -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Get-ChildItem shots | Select-Object Name, Length | Format-Table
+
+      - name: Keep the pictures
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-home
+          path: shots
+
+      # (the artifact is the archive; this is the copy a plain URL opens. The old version tried to commit to a shots branch from a
+      # job that never checked the repository out, so it failed at the last step every time; a release needs no checkout.)
+      - name: Keep the pictures where they can be read
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set +e
+          gh release view home-shots -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create home-shots -R "$GITHUB_REPOSITORY" --title "Home shots" --notes "The Home page and the shared folder's page, as the program shows them." --latest=false
+          for f in shots/*.png; do
+            if [ -f "$f" ]; then gh release upload home-shots "$f" -R "$GITHUB_REPOSITORY" --clobber; fi
+          done
+          gh release view home-shots -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
