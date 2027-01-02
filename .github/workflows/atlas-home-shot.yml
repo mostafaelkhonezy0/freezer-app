@@ -11,7 +11,7 @@ on:
 
 permissions:
   actions: read
-  contents: read
+  contents: write
 
 jobs:
   home:
@@ -193,15 +193,17 @@ jobs:
           name: atlas-home
           path: shots
 
-      # (the artifact is the archive; this is the copy that can be read as a picture: nightly.link has been answering 500, and a
-      # branch keeps the last run's shots where a plain URL opens them)
-      - name: Put the pictures on the shots branch
-        shell: pwsh
+      # (the artifact is the archive; this is the copy a plain URL opens. The old version tried to commit to a shots branch from a
+      # job that never checked the repository out, so it failed at the last step every time; a release needs no checkout.)
+      - name: Keep the pictures where they can be read
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git config user.name "atlas-shots"
-          git config user.email "atlas-shots@users.noreply.github.com"
-          git checkout -B shots
-          Get-ChildItem shots -Filter *.png | ForEach-Object { Copy-Item $_.FullName -Destination ("shots-" + $_.Name) -Force }
-          git add shots-*.png
-          git commit -m "shots: run ${{ github.run_id }}" | Out-Null
-          git push origin shots --force
+          set +e
+          gh release view home-shots >/dev/null 2>&1 || gh release create home-shots --title "Home shots" --notes "The Home page and the shared folder's page, as the program shows them." --latest=false
+          for f in shots/*.png; do
+            if [ -f "$f" ]; then gh release upload home-shots "$f" --clobber; fi
+          done
+          gh release view home-shots --json assets --jq '.assets[].name'
